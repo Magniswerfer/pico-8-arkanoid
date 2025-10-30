@@ -1,4 +1,4 @@
-local lives = 3
+local lives = INITIAL_LIVES
 
 function get_lives()
     return lives

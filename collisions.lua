@@ -1,8 +1,32 @@
+-- Direction helper functions
 function ball_moving_down(b)
-    if sin(b.direction) > 0 then
-        return true
+    return sin(b.direction) > 0
+end
+
+function reflect_horizontal(direction)
+    return DIRECTION_REFLECT_HORIZONTAL - direction
+end
+
+function reflect_vertical(direction)
+    return DIRECTION_REFLECT_VERTICAL - direction
+end
+
+-- Position adjustment helper functions
+function clamp_ball_position(ball, screen_width, screen_height)
+    ball.x = max(0, min(screen_width - ball.width, ball.x))
+    ball.y = max(0, min(screen_height - ball.height, ball.y))
+end
+
+function adjust_ball_outside_brick(ball, brick, side)
+    if side == "left" then
+        ball.x = brick.x - ball.width - ATTACHED_BALL_OFFSET
+    elseif side == "right" then
+        ball.x = brick.x + brick.width + ATTACHED_BALL_OFFSET
+    elseif side == "top" then
+        ball.y = brick.y - ball.height - ATTACHED_BALL_OFFSET
     else
-        return false
+        -- bottom
+        ball.y = brick.y + brick.height + ATTACHED_BALL_OFFSET
     end
 end
 
@@ -27,57 +51,47 @@ function handle_ball_paddle_collision(ball, paddle)
     end
 
     -- calculate output angle from input angle (reflect vertically)
-    ball.direction = 1 - ball.direction
+    ball.direction = reflect_vertical(ball.direction)
 
     -- adjust position to prevent sticking
     ball.y = paddle.y - ball.height
 
-    -- increase ball speed slightly on each hit (max speed of 3)
-    ball.speed = min(ball.speed + 0.01, 3)
+    -- increase ball speed slightly on each hit
+    ball.speed = min(ball.speed + BALL_SPEED_INCREMENT, BALL_MAX_SPEED)
 end
 
 function get_collision_side(brick, ball)
-    -- find ball center
-    local cx = ball.x + ball.width / 2
-    local cy = ball.y + ball.height / 2
-
-    -- calculate penetration depth from each side
-    local left_dist = cx - brick.x
-    local right_dist = (brick.x + brick.width) - cx
-    local top_dist = cy - brick.y
-    local bottom_dist = (brick.y + brick.height) - cy
-
-    -- get ball velocity direction
+    -- Calculate ball center and velocity
+    local ball_center_x = ball.x + ball.width / 2
+    local ball_center_y = ball.y + ball.height / 2
     local vx = cos(ball.direction)
     local vy = sin(ball.direction)
 
-    -- find minimum penetration (this is the side that was hit)
-    local min_dist = 9999
+    -- Calculate distances from ball center to each brick side
+    local dist_left = ball_center_x - brick.x
+    local dist_right = (brick.x + brick.width) - ball_center_x
+    local dist_top = ball_center_y - brick.y
+    local dist_bottom = (brick.y + brick.height) - ball_center_y
+
+    -- Determine collision side based on velocity and minimum distance
+    -- Ball moving left can hit right side, ball moving right can hit left side
+    -- Ball moving up can hit bottom side, ball moving down can hit top side
+    local min_dist = dist_left
     local side = "left"
 
-    -- only consider sides that the ball is moving toward
-    -- note: ball moving left hits RIGHT side of brick (ball is on right, moves left into brick)
-    if vx < 0 and right_dist < min_dist then
-        -- ball moving left, can hit right side of brick
-        min_dist = right_dist
+    if vx < 0 and dist_right < min_dist then
+        min_dist = dist_right
         side = "right"
-    end
-
-    if vx > 0 and left_dist < min_dist then
-        -- ball moving right, can hit left side of brick
-        min_dist = left_dist
+    elseif vx > 0 and dist_left < min_dist then
+        min_dist = dist_left
         side = "left"
     end
 
-    if vy < 0 and bottom_dist < min_dist then
-        -- ball moving up, can hit bottom side of brick
-        min_dist = bottom_dist
+    if vy < 0 and dist_bottom < min_dist then
+        min_dist = dist_bottom
         side = "bottom"
-    end
-
-    if vy > 0 and top_dist < min_dist then
-        -- ball moving down, can hit top side of brick
-        min_dist = top_dist
+    elseif vy > 0 and dist_top < min_dist then
+        min_dist = dist_top
         side = "top"
     end
 
@@ -101,40 +115,22 @@ function check_brick_collision(ball, bricks, increment_score_by)
             -- Determine which side was hit
             local side = get_collision_side(brick, ball)
 
-            -- Debug: print collision info
-            printh("collision! side: " .. side .. " ball.direction: " .. ball.direction)
-
             -- Reflect ball based on collision side
             if side == "left" or side == "right" then
                 -- Horizontal collision - reflect horizontally
-                ball.direction = 0.5 - ball.direction
-
-                -- Adjust position to prevent sticking
-                if side == "left" then
-                    ball.x = brick.x - ball.width - 1
-                else
-                    -- right
-                    ball.x = brick.x + brick.width + 1
-                end
+                ball.direction = reflect_horizontal(ball.direction)
             else
                 -- Vertical collision (top or bottom) - reflect vertically
-                ball.direction = 1 - ball.direction
-
-                -- Adjust position to prevent sticking
-                if side == "top" then
-                    ball.y = brick.y - ball.height - 1
-                else
-                    -- bottom
-                    ball.y = brick.y + brick.height + 1
-                end
+                ball.direction = reflect_vertical(ball.direction)
             end
 
-            printh("new ball.direction: " .. ball.direction)
+            -- Adjust position to prevent sticking
+            adjust_ball_outside_brick(ball, brick, side)
 
             -- Deactivate the brick
             brick.active = false
 
-            increment_score_by(brick.row * 10)
+            increment_score_by(brick.row * SCORE_PER_ROW)
 
             -- Only process one brick collision per frame to prevent multiple bounces
             break
@@ -144,7 +140,7 @@ function check_brick_collision(ball, bricks, increment_score_by)
     end
 end
 
-function check_screen_collision(ball, screen_width, screen_height, reset_score, get_lives, decrement_lives)
+function check_screen_collision(ball, screen_width, screen_height)
     -- Only check collisions if ball is not attached to paddle
     if ball.attached then
         return
@@ -152,14 +148,14 @@ function check_screen_collision(ball, screen_width, screen_height, reset_score, 
 
     -- Left wall collision
     if ball.x <= 0 then
-        ball.direction = 0.5 - ball.direction -- reflect horizontally
-        ball.x = 0 -- clamp position to prevent escaping
+        ball.direction = reflect_horizontal(ball.direction)
+        ball.x = 0
     end
 
     -- Right wall collision
     if ball.x >= screen_width - ball.width then
-        ball.direction = 0.5 - ball.direction -- reflect horizontally
-        ball.x = screen_width - ball.width -- clamp position to prevent escaping
+        ball.direction = reflect_horizontal(ball.direction)
+        ball.x = screen_width - ball.width
     end
 
     -- Bottom wall collision (ball lost) - check this BEFORE top bounce
@@ -174,10 +170,9 @@ function check_screen_collision(ball, screen_width, screen_height, reset_score, 
 
     -- ball hit top edge - bounce
     if ball.y <= 0 then
-        moving_down = ball_moving_down(ball)
-        if not moving_down then
-            ball.direction = 1 - ball.direction
-            ball.y = 0 -- clamp position to prevent escaping
+        if not ball_moving_down(ball) then
+            ball.direction = reflect_vertical(ball.direction)
+            ball.y = 0
         end
     end
 end
