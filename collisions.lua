@@ -50,14 +50,31 @@ function handle_ball_paddle_collision(ball, paddle)
         return
     end
 
-    -- calculate output angle from input angle (reflect vertically)
-    ball.direction = reflect_vertical(ball.direction)
+    -- Calculate where ball hit paddle (0 = left edge, 1 = right edge)
+    local ball_center = ball.x + ball.width / 2
+    local paddle_center = paddle.x + paddle.width / 2
+    local hit_position = (ball_center - paddle_center) / (paddle.width / 2)
+    
+    -- Clamp to -1 to 1 range
+    hit_position = max(-1, min(1, hit_position))
+    
+    -- Calculate new direction based on hit position (REVERSED)
+    -- Center hit: straight up (0.25)
+    -- Left edge: angled RIGHT (0.25 + PADDLE_MAX_ANGLE)
+    -- Right edge: angled LEFT (0.25 - PADDLE_MAX_ANGLE)
+    ball.direction = DIRECTION_UP - (hit_position * PADDLE_MAX_ANGLE)
 
     -- adjust position to prevent sticking
     ball.y = paddle.y - ball.height
 
     -- increase ball speed slightly on each hit
     ball.speed = min(ball.speed + BALL_SPEED_INCREMENT, BALL_MAX_SPEED)
+    
+    -- Flash the paddle
+    paddle.flash_timer = PADDLE_FLASH_DURATION
+    
+    -- Sound effect (sfx 0)
+    sfx(0)
 end
 
 function get_collision_side(brick, ball)
@@ -127,10 +144,29 @@ function check_brick_collision(ball, bricks, increment_score_by)
             -- Adjust position to prevent sticking
             adjust_ball_outside_brick(ball, brick, side)
 
-            -- Deactivate the brick
-            brick.active = false
-
-            increment_score_by(brick.row * SCORE_PER_ROW)
+            -- Damage the brick
+            brick.hits = brick.hits - 1
+            
+            if brick.hits <= 0 then
+                -- Brick destroyed
+                brick.active = false
+                increment_score_by(brick.row * SCORE_PER_ROW)
+                
+                -- Create particles
+                spawn_brick_particles(brick.x + brick.width / 2, 
+                                     brick.y + brick.height / 2, 
+                                     brick.color)
+                
+                -- Sound effect (sfx 1)
+                sfx(1)
+            else
+                -- Brick damaged - keep same color, just show border
+                -- Sound effect (sfx 2)
+                sfx(2)
+            end
+            
+            -- Screen shake
+            start_shake()
 
             -- Only process one brick collision per frame to prevent multiple bounces
             break
@@ -149,22 +185,29 @@ function check_screen_collision(ball, screen_width, screen_height)
     -- Left wall collision
     if ball.x <= 0 then
         ball.direction = reflect_horizontal(ball.direction)
+        -- Add tiny random variation to prevent infinite horizontal loops
+        ball.direction = ball.direction + (rnd(0.02) - 0.01)
         ball.x = 0
+        sfx(3) -- wall bounce sound
     end
 
     -- Right wall collision
     if ball.x >= screen_width - ball.width then
         ball.direction = reflect_horizontal(ball.direction)
+        -- Add tiny random variation to prevent infinite horizontal loops
+        ball.direction = ball.direction + (rnd(0.02) - 0.01)
         ball.x = screen_width - ball.width
+        sfx(3) -- wall bounce sound
     end
 
     -- Bottom wall collision (ball lost) - check this BEFORE top bounce
     if ball.y >= screen_height then
         -- Decrement lives
         decrement_lives()
-        -- Reset ball to paddle
-        ball.attached = true
+        -- Reset ball to paddle with speed reset
+        reset_ball_to_paddle(ball)
         -- Position will be set by move_ball function when attached
+        sfx(4) -- life lost sound
         return -- exit early to prevent top bounce check
     end
 
@@ -173,6 +216,7 @@ function check_screen_collision(ball, screen_width, screen_height)
         if not ball_moving_down(ball) then
             ball.direction = reflect_vertical(ball.direction)
             ball.y = 0
+            sfx(3) -- wall bounce sound
         end
     end
 end

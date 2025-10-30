@@ -35,5 +35,11 @@ function launch_ball(ball)
     if ball.attached then
         ball.attached = false
         ball.direction = calculate_launch_direction()
+        ball.speed = BALL_START_SPEED
     end
+end
+
+function reset_ball_to_paddle(ball)
+    ball.attached = true
+    ball.speed = BALL_START_SPEED
 end
